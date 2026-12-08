@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>סורק מניות יומי</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1d1d1f; --muted:#6b6b70; --line:#e4e4e0; --accent:#2457c5; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", Arial, sans-serif; background:var(--bg); color:var(--ink); line-height:1.5; }
+  main { max-width:1200px; margin:0 auto; padding:24px 16px 48px; }
+  h1 { margin:0 0 4px; font-size:26px; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .criteria { display:flex; flex-wrap:wrap; gap:8px; margin:0; padding:0; list-style:none; }
+  .criteria li { background:#eef2fb; color:#1f3f8a; border-radius:999px; padding:4px 12px; font-size:14px; }
+  .funnel { display:flex; flex-wrap:wrap; gap:6px; align-items:center; font-size:14px; color:var(--muted); }
+  .funnel b { color:var(--ink); font-variant-numeric:tabular-nums; }
+  .table-wrap { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { padding:8px 10px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  th { background:#fafaf8; cursor:pointer; user-select:none; position:sticky; top:0; }
+  th:hover { color:var(--accent); }
+  td.num { font-variant-numeric:tabular-nums; direction:ltr; text-align:left; }
+  td a { color:var(--accent); font-weight:600; text-decoration:none; }
+  tr:hover td { background:#f5f8ff; }
+  .empty, .error { text-align:center; color:var(--muted); padding:32px; }
+  .note { color:var(--muted); font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>סורק מניות יומי</h1>
+  <p class="sub" id="updated">טוען…</p>
+
+  <section class="card">
+    <ul class="criteria">
+      <li>NYSE / נאסד"ק (כולל חברות זרות)</li>
+      <li>שווי שוק מעל 5 מיליארד $</li>
+      <li>ווליום ממוצע 3 חודשים מעל 2 מיליון</li>
+      <li>לפחות 10% מתחת לשיא כל הזמנים</li>
+      <li>RSI(14) מתחת לממוצע 14 ימים שלו</li>
+      <li>EPS מעל התחזית ב-5 מתוך 10 רבעונים לפחות</li>
+    </ul>
+  </section>
+
+  <section class="card funnel" id="funnel"></section>
+
+  <section class="card table-wrap">
+    <table>
+      <thead><tr id="head"></tr></thead>
+      <tbody id="body"><tr><td class="empty">טוען נתונים…</td></tr></tbody>
+    </table>
+  </section>
+
+  <p class="note">הנתונים מ-Yahoo Finance (דרך yfinance) ו-Alpha Vantage, ומתעדכנים אוטומטית בכל ערב מסחר. כלי סינון בלבד, לא המלצת השקעה.</p>
+</main>
+
+<script>
+const COLS = [
+  { key: "ticker", label: "סימול" },
+  { key: "name", label: "חברה" },
+  { key: "exchange", label: "בורסה" },
+  { key: "country", label: "מדינה" },
+  { key: "sector", label: "סקטור" },
+  { key: "price", label: "מחיר $", num: true, fmt: v => v.toFixed(2) },
+  { key: "pct_below_ath", label: "מתחת לשיא", num: true, fmt: v => (v * 100).toFixed(1) + "%" },
+  { key: "market_cap", label: "שווי שוק", num: true, fmt: v => "$" + (v / 1e9).toFixed(1) + "B" },
+  { key: "avg_volume", label: "ווליום ממוצע", num: true, fmt: v => (v / 1e6).toFixed(1) + "M" },
+  { key: "rsi", label: "RSI", num: true, fmt: v => v.toFixed(1) },
+  { key: "rsi_ma", label: "ממוצע RSI", num: true, fmt: v => v.toFixed(1) },
+  { key: "eps_beats", label: "EPS מעל תחזית", num: true, fmt: (v, r) => `${v}/${r.eps_quarters}` },
+];
+const FUNNEL = [
+  ["universe", "מניות ברשימה"], ["volume_and_rsi", "עברו ווליום ו-RSI"],
+  ["cap", "עברו שווי שוק"], ["below_ath", "עברו מרחק מהשיא"], ["passed", "עברו הכול"],
+];
+let rows = [], sortKey = "market_cap", sortDir = -1;
+
+function cell(c, r) {
+  const v = r[c.key];
+  if (v === null || v === undefined) return "–";
+  if (c.key === "ticker") return `<a href="https://finance.yahoo.com/quote/${v}" target="_blank" rel="noopener">${v}</a>`;
+  return c.fmt ? c.fmt(v, r) : String(v);
+}
+
+function render() {
+  document.getElementById("head").innerHTML = COLS.map(c =>
+    `<th data-key="${c.key}">${c.label}${c.key === sortKey ? (sortDir < 0 ? " ▼" : " ▲") : ""}</th>`).join("");
+  const sorted = [...rows].sort((a, b) => {
+    const x = a[sortKey] ?? "", y = b[sortKey] ?? "";
+    return (x > y ? 1 : x < y ? -1 : 0) * sortDir;
+  });
+  document.getElementById("body").innerHTML = sorted.length
+    ? sorted.map(r => "<tr>" + COLS.map(c => `<td class="${c.num ? "num" : ""}">${cell(c, r)}</td>`).join("") + "</tr>").join("")
+    : `<tr><td class="empty" colspan="${COLS.length}">היום אף מניה לא עברה את כל הקריטריונים.</td></tr>`;
+  document.querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.key;
+    sortDir = k === sortKey ? -sortDir : (COLS.find(c => c.key === k).num ? -1 : 1);
+    sortKey = k;
+    render();
+  });
+}
+
+fetch("results.json", { cache: "no-store" })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(data => {
+    rows = data.results || [];
+    const when = new Date(data.generated_at).toLocaleString("he-IL", { timeZone: "Asia/Jerusalem", dateStyle: "full", timeStyle: "short" });
+    const priceDate = rows.length ? rows[0].price_date : null;
+    document.getElementById("updated").textContent =
+      `עודכן: ${when} (שעון ישראל)` + (priceDate ? ` · מחירי סגירה של ${priceDate}` : "");
+    const f = data.funnel || {};
+    document.getElementById("funnel").innerHTML = FUNNEL.filter(([k]) => k in f)
+      .map(([k, label]) => `<span>${label}: <b>${f[k].toLocaleString("he-IL")}</b></span>`).join("<span>←</span>")
+      + (f.data_errors ? `<span style="margin-inline-start:16px">· לא נבדקו עד הסוף (חסר מידע מ-Yahoo): <b>${f.data_errors}</b></span>` : "");
+    render();
+  })
+  .catch(() => {
+    document.getElementById("updated").textContent = "";
+    document.getElementById("body").innerHTML = `<tr><td class="error">עדיין אין תוצאות. הן יופיעו אחרי ההרצה הראשונה.</td></tr>`;
+  });
+</script>
+</body>
+</html>
